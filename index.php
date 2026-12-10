@@ -1184,7 +1184,8 @@ header('Content-Type: text/html; charset=utf-8');
                 toggleClearButton();
 
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 15000);
+                // 后端 RDAP 超时上限 20s + WHOIS 回退，前端需留出足够余量
+                const timeoutId = setTimeout(() => controller.abort(), 30000);
 
                 fetch('?domain=' + encodeURIComponent(domain), {
                     signal: controller.signal,

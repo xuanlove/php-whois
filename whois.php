@@ -504,7 +504,12 @@ function normalizeDomain($domain) {
 // 查询域名 RDAP（失败时返回 error，由主流程统一决定是否回退 WHOIS）
 function queryDomainRdap($domain, $baseUrl) {
     $url = $baseUrl . '/domain/' . $domain;
-    $resp = httpGetJson($url);
+    $start = microtime(true);
+    $resp = httpGetJson($url, RDAP_HTTP_TIMEOUT);
+    // 快速失败（DNS 抖动/连接被重置，<3s）时立即重试一次；慢超时不重试，避免超出前端等待上限
+    if ($resp === null && (microtime(true) - $start) < 3) {
+        $resp = httpGetJson($url, RDAP_HTTP_TIMEOUT);
+    }
     if ($resp === null) {
         return ['domain' => $domain, 'error' => 'RDAP query failed', 'query_url' => $url];
     }
@@ -521,7 +526,7 @@ function queryDomainRdap($domain, $baseUrl) {
 // 成功时附加 ip-api.com 归属地信息（geolocation 字段，失败不影响主流程）
 function queryIpRdap($ip) {
     $url = ARIN_RDAP . '/ip/' . $ip;
-    $resp = httpGetJson($url);
+    $resp = httpGetJson($url, RDAP_HTTP_TIMEOUT);
     if ($resp === null) {
         return ['domain' => $ip, 'error' => 'RDAP query failed', 'fallback' => ICANN_LOOKUP . '?domain=' . urlencode($ip)];
     }
@@ -677,11 +682,14 @@ function httpGet($url) {
 }
 
 // HTTP GET JSON（返回 ['code'=>int, 'data'=>array] 或 null）
-function httpGetJson($url) {
+// RDAP HTTP 查询超时：部分注册局（如 Verisign）响应较慢（实测 8s+），10s 极易超时失败
+define('RDAP_HTTP_TIMEOUT', 20);
+
+function httpGetJson($url, $timeout = 10) {
     $ch = curl_init($url);
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_TIMEOUT => 10,
+        CURLOPT_TIMEOUT => $timeout,
         CURLOPT_CONNECTTIMEOUT => 8,
         CURLOPT_FOLLOWLOCATION => true,
         CURLOPT_MAXREDIRS => 3,
@@ -705,6 +713,10 @@ function httpGetJson($url) {
 // 返回 ['data' => string|null, 'error' => string|null]
 function queryWhois($domain, $server) {
     $result = whoisSocketQuery($server, $domain);
+    // DNS 解析偶发失败时立即重试一次（服务器 DNS 抖动场景）
+    if ($result['data'] === null && $result['error'] === 'dns_failed') {
+        $result = whoisSocketQuery($server, $domain);
+    }
     if ($result['data'] === null) {
         return ['data' => null, 'error' => $result['error']];
     }
