@@ -18,8 +18,8 @@ define('IANA_ROOT_DB_URL', 'https://www.iana.org/domains/root/db/');
 // 统一服务器缓存：{ tld: { rdap: url|null, whois: server|null } }
 define('SERVERS_CACHE_FILE', __DIR__ . '/servers-cache.json');
 define('SERVERS_CACHE_TTL', 604800); // 7 天（服务器变更极少）
-// 缓存格式版本：版本不匹配时旧缓存整体作废（IANA 字段改名曾导致旧缓存被 rdap:null 污染）
-define('SERVERS_CACHE_VERSION', 2);
+// 缓存格式版本：版本不匹配时旧缓存整体作废（IANA 字段改名/压缩 HTML 曾导致旧缓存被污染）
+define('SERVERS_CACHE_VERSION', 3);
 define('WHOIS_PORT', 43);
 define('WHOIS_TIMEOUT', 12);
 
@@ -455,15 +455,18 @@ function discoverServers($tld) {
     }
 
     // strip HTML 标签后正则提取（兼容各种标签格式）
-    // RDAP 字段：新版页面叫「RDAP Base URLs」，旧版叫「RDAP Server」，均兼容
-    $text = strip_tags($html);
+    // 先在标签之间插入空格：IANA 页面 HTML 已压缩（标签间无空白），
+    // 直接 strip_tags 会让相邻单元格文本粘连（如 ".../v1/WHOIS"、"whois.verisign-grs.comTechnical"）
+    $text = strip_tags(preg_replace('/>\s*</', '> <', $html));
     $rdap = null;
     $whois = null;
     if (preg_match('/RDAP\s*(?:(?:Base\s*)?URLs?|Server)\s*:?\s*(https?:\/\/[^\s<]+)/i', $text, $m)) {
         $rdap = rtrim(trim($m[1]), '/');
+        if (!filter_var($rdap, FILTER_VALIDATE_URL)) $rdap = null;
     }
     if (preg_match('/WHOIS\s*Server\s*:?\s*([a-z0-9.\-]+\.[a-z]{2,})/i', $text, $m2)) {
         $whois = strtolower(trim($m2[1]));
+        if (!preg_match('/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/', $whois)) $whois = null;
     }
 
     // 写入统一缓存（含空结果，避免重复抓取无服务的 TLD）
