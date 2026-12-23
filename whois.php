@@ -18,8 +18,8 @@ define('IANA_ROOT_DB_URL', 'https://www.iana.org/domains/root/db/');
 // 统一服务器缓存：{ tld: { rdap: url|null, whois: server|null } }
 define('SERVERS_CACHE_FILE', __DIR__ . '/servers-cache.json');
 define('SERVERS_CACHE_TTL', 604800); // 7 天（服务器变更极少）
-// 缓存格式版本：版本不匹配时旧缓存整体作废（IANA 字段改名/压缩 HTML 曾导致旧缓存被污染）
-define('SERVERS_CACHE_VERSION', 3);
+// 缓存格式版本：版本不匹配时旧缓存整体作废（IANA 字段改名/压缩 HTML/punycode 截断曾导致旧缓存被污染）
+define('SERVERS_CACHE_VERSION', 4);
 define('WHOIS_PORT', 43);
 define('WHOIS_TIMEOUT', 12);
 
@@ -46,6 +46,25 @@ define('IP_GEO_CACHE_TTL', 604800); // 7 天（归属地变化极少）
 // 注意：cn/jp/kr/ru 的 RDAP 服务器经实测均不可用（连接失败），这些 ccTLD 实际未部署 RDAP，
 // 已全部移除，改为直接走 WHOIS 查询。若将来某 ccTLD 部署了 RDAP，可在此补充。
 $EXTRA_RDAP_SERVERS = [];
+
+// WHOIS 服务器补充列表（IANA 根数据库 WHOIS Server 为 "-" 但实际提供 WHOIS 服务的 TLD）
+// 经全量实测收录：bd/bz/cd/ga/kw/lc/ps/sl/za 等，IANA 未登记但注册局 WHOIS 可用
+$EXTRA_WHOIS_SERVERS = [
+    'bd'              => 'whois.btcl.net.bd',
+    'bz'              => 'whois.afilias-grs.info',
+    'cd'              => 'whois.nic.cd',
+    'eg'              => 'whois.dotmasr.eg',
+    'ga'              => 'whois.nic.ga',
+    'kw'              => 'whois.nic.kw',
+    'lc'              => 'whois.afilias-grs.info',
+    'lk'              => 'whois.nic.lk',
+    'ps'              => 'whois.registry.ps',
+    'sl'              => 'whois.nic.sl',
+    'xn--fzc2c9e2c'   => 'whois.nic.lk',
+    'xn--wgbh1c'      => 'whois.dotmasr.eg',
+    'xn--xkc2al3hye2a'=> 'whois.nic.lk',
+    'za'              => 'whois.registry.net.za',
+];
 
 // 请求处理：被 index.php 统一入口或 whois.php 直接访问时调用
 // 入口逻辑：
@@ -414,6 +433,10 @@ function findServersForDomain($domain) {
         if ($rdap === null && isset($GLOBALS['EXTRA_RDAP_SERVERS'][$candidate])) {
             $rdap = $GLOBALS['EXTRA_RDAP_SERVERS'][$candidate];
         }
+        // WHOIS：先查补充列表（IANA 未登记但实际提供的 WHOIS）
+        if ($whois === null && isset($GLOBALS['EXTRA_WHOIS_SERVERS'][$candidate])) {
+            $whois = $GLOBALS['EXTRA_WHOIS_SERVERS'][$candidate];
+        }
 
         // 查 IANA 根数据库统一缓存（含 rdap + whois）
         $ianaServers = discoverServers($candidate);
@@ -464,7 +487,8 @@ function discoverServers($tld) {
         $rdap = rtrim(trim($m[1]), '/');
         if (!filter_var($rdap, FILTER_VALIDATE_URL)) $rdap = null;
     }
-    if (preg_match('/WHOIS\s*Server\s*:?\s*([a-z0-9.\-]+\.[a-z]{2,})/i', $text, $m2)) {
+    // WHOIS 主机名：允许标签内连字符/数字（如 punycode 主机 whois.nic.xn--mgbca7dzdo）
+    if (preg_match('/WHOIS\s*Server\s*:?\s*([a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+)/i', $text, $m2)) {
         $whois = strtolower(trim($m2[1]));
         if (!preg_match('/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/', $whois)) $whois = null;
     }
